@@ -1,4 +1,4 @@
-# Limitless — AI-Powered Meeting Assistant
+# FocusMate - AI-Powered Meeting Assistant
  
 A cross-platform mobile application built with Flutter that acts as an intelligent digital assistant for meeting management, audio transcription, calendar sync, and team communication.
  
