@@ -12,6 +12,8 @@ import 'package:limitless_app/core/services/audio_recording_service.dart';
 import 'package:limitless_app/core/services/openai_service.dart';
 import 'package:limitless_app/core/services/meeting_repository.dart';
 import 'package:limitless_app/core/services/ai_service.dart';
+import 'package:limitless_app/core/services/event_extraction_service.dart';
+import 'package:limitless_app/widgets/event_confirmation_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -25,6 +27,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final AudioRecordingService _audioService = AudioRecordingService();
   final OpenAIService _openAIService = OpenAIService();
   final MeetingRepository _meetingRepo = MeetingRepository();
+  final EventExtractionService _eventExtractor = EventExtractionService();
 
   late final StreamSubscription<AuthState> _authSubscription;
   
@@ -178,18 +181,22 @@ class _HomeScreenState extends State<HomeScreen> {
           }
 
           final transcript = await _openAIService.transcribeAudioBytes(audioBytes, 'recording.m4a'); 
-          final detectedEvent = _analyzeTextForMeeting(transcript);
-          
-          if (detectedEvent != null) {
-            await _calendarService.addEvent(detectedEvent);
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  backgroundColor: Colors.deepPurple, 
-                  content: Text("📅 Event Detected: ${detectedEvent.title}"),
-                  duration: const Duration(seconds: 4),
-                ),
-              );
+          // The model proposes an event; the user confirms it before it is added.
+          CalendarEvent? detectedEvent;
+          final detected = await _eventExtractor.extract(transcript);
+          if (detected != null && mounted) {
+            detectedEvent = await showEventConfirmationDialog(context, detected);
+            if (detectedEvent != null) {
+              await _calendarService.addEvent(detectedEvent);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: Colors.deepPurple,
+                    content: Text("📅 Added to calendar: ${detectedEvent.title}"),
+                    duration: const Duration(seconds: 4),
+                  ),
+                );
+              }
             }
           }
 
@@ -530,62 +537,4 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  CalendarEvent? _analyzeTextForMeeting(String text) {
-    final lowerText = text.toLowerCase();
-    if (!lowerText.contains('meeting')) return null;
-
-    final now = DateTime.now();
-    DateTime? eventDate;
-
-    final dayRegex = RegExp(r'(next\s+)?(on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)');
-    final dayMatch = dayRegex.firstMatch(lowerText);
-
-    if (dayMatch != null) {
-      final isNext = dayMatch.group(1) != null;
-      final dayName = dayMatch.group(3)!;
-      eventDate = _getDateFromDayName(dayName, isNext: isNext);
-    }
-
-    if (eventDate == null) {
-      final dateRegex = RegExp(r'(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(st|nd|rd|th)?');
-      final dateMatch = dateRegex.firstMatch(lowerText);
-      if (dateMatch != null) {
-        final monthName = dateMatch.group(1)!;
-        final dayNumber = int.parse(dateMatch.group(2)!);
-        eventDate = _getDateFromMonthDay(monthName, dayNumber);
-      }
-    }
-
-    if (eventDate != null) {
-      final startTime = DateTime(eventDate.year, eventDate.month, eventDate.day, 10, 0);
-      final endTime = startTime.add(const Duration(hours: 1));
-      return CalendarEvent(
-        title: "Meeting (Detected)",
-        description: "Auto-generated from transcript: \"$text\"",
-        startTime: startTime,
-        endTime: endTime,
-        isAllDay: false,
-      );
-    }
-    return null;
-  }
-
-  DateTime _getDateFromDayName(String dayName, {bool isNext = false}) {
-    final days = {'monday': DateTime.monday, 'tuesday': DateTime.tuesday, 'wednesday': DateTime.wednesday, 'thursday': DateTime.thursday, 'friday': DateTime.friday, 'saturday': DateTime.saturday, 'sunday': DateTime.sunday};
-    final now = DateTime.now();
-    final targetWeekday = days[dayName]!;
-    int daysDiff = targetWeekday - now.weekday;
-    if (daysDiff <= 0) daysDiff += 7;
-    if (isNext) daysDiff += 7;
-    return now.add(Duration(days: daysDiff));
-  }
-
-  DateTime _getDateFromMonthDay(String monthName, int day) {
-    final months = {'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6, 'july': 7, 'august': 8, 'september': 9, 'october': 10, 'november': 11, 'december': 12};
-    final now = DateTime.now();
-    final month = months[monthName]!;
-    int year = now.year;
-    if (month < now.month) year++;
-    return DateTime(year, month, day);
-  }
 }

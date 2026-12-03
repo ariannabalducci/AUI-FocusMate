@@ -11,7 +11,7 @@ Built for the Advanced User Interfaces course — Politecnico di Milano, 2025–
 - **Audio Recording & Transcription** — Record meetings and get automatic transcriptions via Azure Whisper
 - **AI Briefing** — GPT-4o generates a concise spoken briefing from each transcript
 - **Digital Twin Avatar** — Animated Rive avatar reads briefings aloud via ElevenLabs TTS
-- **Calendar Integration** — Sync with Google Calendar; auto-detect and create events from transcripts
+- **Calendar Integration** — Sync with Google Calendar; GPT-4o detects events in transcripts and proposes them for confirmation
 - **Team Chat** — Private and group messaging with real-time updates
 - **Lifelog** — Archive of all recordings, transcriptions, and summaries
 ---
@@ -81,7 +81,7 @@ Upload to Supabase Storage
     ↓
 Transcribe with Azure Whisper
     ↓
-Extract calendar events (GPT-4o)  →  Sync to Google Calendar
+Detect an event (GPT-4o, JSON mode)  →  User confirms or edits it  →  Sync to Google Calendar
     ↓
 Generate briefing (GPT-4o)
     ↓
@@ -140,11 +140,27 @@ flutter run
  
 ---
  
+## Event Detection
+
+Introduced after the course (December 2026), see `lib/core/services/event_extraction_service.dart`.
+
+- **The model proposes, the code checks, the user decides.** GPT-4o returns a JSON object (`response_format: json_object`, temperature 0). The app treats it as untrusted input and rejects it if the date cannot be parsed, is in the past or is more than a year ahead; a missing or inverted end time becomes one hour.
+- **Dates are resolved against the device's clock.** The prompt carries today's date, weekday and UTC offset, so "next Friday" is computed from the user's day, and times are read as local time.
+- **Nothing is written to the calendar without confirmation.** A dialog shows the proposed title, day and time, flags a time the recording did not state, and lets the user fix it or skip it.
+- **It degrades instead of failing.** If the API call fails or the reply is not valid JSON, a regex fallback (the original course version) still finds simple cases such as "meeting on Friday".
+- **Tested.** `flutter test` runs 14 unit tests covering the validation, the fallback and the API call, with a mocked HTTP client.
+
+In the version delivered for the course, event detection was the regex alone, with a fixed 10:00 start, and events were added without asking.
+
 ## Known Limitations
  
 - Transcription currently English-only
 - Google Calendar sync is one-directional (app → Google)
 - ElevenLabs voice is fixed (not selectable from UI)
+- Only one event per recording is detected
+- API keys live in the client app (`keys.dart`); a production version would call the models from a backend such as a Supabase Edge Function
+- Recordings are served through public storage URLs; a production version would use a private bucket with signed URLs
+- No evaluation set yet for event detection beyond the unit tests
 ---
  
 ## Possible Future Improvements

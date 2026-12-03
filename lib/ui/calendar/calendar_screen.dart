@@ -15,6 +15,8 @@ import 'package:limitless_app/core/services/audio_recording_service.dart';
 import 'package:limitless_app/core/services/meeting_repository.dart';
 import 'package:limitless_app/core/services/openai_service.dart'; 
 import 'package:limitless_app/core/services/ai_service.dart';
+import 'package:limitless_app/core/services/event_extraction_service.dart';
+import 'package:limitless_app/widgets/event_confirmation_dialog.dart';
 
 class CalendarScreen extends StatefulWidget {
   const CalendarScreen({super.key});
@@ -845,6 +847,7 @@ class _RecordingSheetState extends State<RecordingSheet> {
   final OpenAIService _openAIService = OpenAIService();
   final MeetingRepository _meetingRepo = MeetingRepository();
   final CalendarService _calendarService = CalendarService();
+  final EventExtractionService _eventExtractor = EventExtractionService();
 
   bool _isRecording = false;
   bool _isProcessing = false;
@@ -926,13 +929,18 @@ class _RecordingSheetState extends State<RecordingSheet> {
           setState(() => _statusMessage = "Generating AI Summary...");
           final String briefingText = await AIService.generateBriefing(transcript);
 
-          final detectedEvent = _analyzeTextForMeeting(transcript);
-          if (detectedEvent != null) {
-            await _calendarService.addEvent(detectedEvent);
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text("📅 New event detected: ${detectedEvent.title}"))
-              );
+          // The model proposes an event; the user confirms it before it is added.
+          setState(() => _statusMessage = "Looking for events...");
+          final detected = await _eventExtractor.extract(transcript);
+          if (detected != null && mounted) {
+            final confirmed = await showEventConfirmationDialog(context, detected);
+            if (confirmed != null) {
+              await _calendarService.addEvent(confirmed);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text("📅 Added to calendar: ${confirmed.title}"))
+                );
+              }
             }
           }
 
@@ -964,46 +972,6 @@ class _RecordingSheetState extends State<RecordingSheet> {
         }
       }
     }
-  }
-
-  CalendarEvent? _analyzeTextForMeeting(String text) {
-    final lowerText = text.toLowerCase();
-    if (!lowerText.contains('meeting')) return null;
-
-    final dayRegex = RegExp(r'(next\s+)?(on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)');
-    final dayMatch = dayRegex.firstMatch(lowerText);
-    DateTime? eventDate;
-
-    if (dayMatch != null) {
-      final isNext = dayMatch.group(1) != null;
-      final dayName = dayMatch.group(3)!;
-      eventDate = _getDateFromDayName(dayName, isNext: isNext);
-    }
-
-    if (eventDate != null) {
-      final startTime = DateTime(eventDate.year, eventDate.month, eventDate.day, 10, 0);
-      return CalendarEvent(
-        title: "Meeting from Recording",
-        description: "Source: ${widget.eventTitle}\nContent: $text",
-        startTime: startTime,
-        endTime: startTime.add(const Duration(hours: 1)),
-        isAllDay: false,
-      );
-    }
-    return null;
-  }
-
-  DateTime _getDateFromDayName(String dayName, {bool isNext = false}) {
-    final days = {
-      'monday': DateTime.monday, 'tuesday': DateTime.tuesday, 'wednesday': DateTime.wednesday,
-      'thursday': DateTime.thursday, 'friday': DateTime.friday, 'saturday': DateTime.saturday, 'sunday': DateTime.sunday
-    };
-    final now = DateTime.now();
-    final targetWeekday = days[dayName] ?? DateTime.monday;
-    int daysDiff = targetWeekday - now.weekday;
-    if (daysDiff <= 0) daysDiff += 7;
-    if (isNext) daysDiff += 7;
-    return now.add(Duration(days: daysDiff));
   }
 
   @override
